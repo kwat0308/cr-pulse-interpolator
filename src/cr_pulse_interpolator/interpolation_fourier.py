@@ -43,16 +43,29 @@ class interp2d_fourier:
             1D array of y positions
         """
         radius = np.sqrt(x ** 2 + y ** 2)
-        phi = np.arctan2(y, x)  # uses interval -pi..pi
-        phi = np.around(phi, 15)  # based on observation that offsets from 0 up to 1e-16 can result from arctan2
-        phi[phi < 0] += 2 * np.pi  # put into 0..2pi for ordering.
-        phi_sorting = np.argsort(phi)
+        phi = np.arctan2(y, x) % (2 * np.pi)  # put into 0..2pi
+
+        # Wrap-safe ordering: start at the arm closest to phi = 0 (measured on the circle) and cut the
+        # circle half an arm spacing before it. An arm lying on phi = 0 (e.g. the +vxB axis) is then never
+        # split into phi ~ 0 and phi ~ 2pi by rounding noise, and the first arm is always the same one.
+        phi_sorted = np.sort(phi)
+        arm_spacing = np.max(np.diff(np.append(phi_sorted, phi_sorted[0] + 2 * np.pi)))
+        first_arm = phi[np.argmin(np.abs(np.angle(np.exp(1j * phi))))]
+        cut = first_arm - 0.5 * arm_spacing
+        phi_rel = (phi - cut) % (2 * np.pi)  # angle measured from the cut; no arm straddles 0
+
+        phi_sorting = np.argsort(phi_rel)
+        first = phi_rel[phi_sorting][0]
+        # Angle of the first arm, used as angular origin in __call__. Kept on the class for backwards
+        # compatibility; each instance stores its own copy in __init__.
+        cls._phi0 = (first + cut) % (2 * np.pi)
+
         # Assume star-shaped pattern, i.e. radial # steps = number of (almost) identical phi-values
         # May not work very near (0, 0)
-        cls._phi0 = phi[phi_sorting][0]
-
-        test = phi[phi_sorting] - cls._phi0
-        radial_steps = len(np.where(np.abs(test) < 0.0001)[0])
+        radial_steps = int(np.sum(np.abs(phi_rel[phi_sorting] - first) < 1e-4))
+        if len(x) % radial_steps != 0:
+            raise ValueError(f"Antenna layout is not a star shape: the first arm has {radial_steps} antennas, "
+                             f"which does not divide the {len(x)} antennas")
         phi_steps = len(phi_sorting) // radial_steps
         phi_sorting = phi_sorting.reshape((phi_steps, radial_steps))
         indices = np.argsort(radius[phi_sorting], axis=1)
@@ -107,6 +120,8 @@ class interp2d_fourier:
         radius = np.sqrt(x ** 2 + y ** 2)
 
         ordering_indices = self.get_ordering_indices(x, y)
+        # per-instance copy: building another interpolator must not change this one's angular origin
+        self._phi0 = type(self)._phi0
         values_ordered = np.copy(values)[ordering_indices]
 
         # Store the (unique) radius values

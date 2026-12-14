@@ -113,13 +113,10 @@ class interp2d_fourier:
         # store minimal arrays as leaves
         self.radial_axis = radial_axis          # shape (R,)
         self.angular_FFT = angular_FFT          # shape (R, nphi, ...)
-        # store phi0 (the reference offset used in __call__)
-        phi = jnp.arctan2(y, x)
-        phi = jnp.around(phi, 15)
-        phi = jnp.where(phi < 0, phi + 2 * jnp.pi, phi)
-        # we need the phi0 used in ordering: take the first after sorting
-        phi_sorting = jnp.argsort(phi)
-        self._phi0 = phi[phi_sorting][0]
+        # store phi0 (the reference offset used in __call__): the angle of the first arm of the
+        # given ordering (shape (Nradial, Nangular)), so it always matches the ordering actually used
+        first_antenna = ordered_indices[0, 0]
+        self._phi0 = jnp.arctan2(y[first_antenna], x[first_antenna]) % (2 * jnp.pi)
 
         # static flags: keep as small python values in aux via tree_flatten
         self._interp_type_flag = str(interp_type)
